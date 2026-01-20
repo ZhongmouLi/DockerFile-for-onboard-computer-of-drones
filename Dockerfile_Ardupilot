@@ -1,0 +1,103 @@
+
+
+FROM arm64v8/ros:humble
+
+# Set environment variables
+ENV DEBIAN_FRONTEND=noninteractive
+SHELL ["/bin/bash", "-c"]
+
+# update and upgrade base image
+RUN apt update && apt upgrade -y \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install common development tools
+RUN rm -f /etc/apt/sources.list.d/ros2-latest.list && \
+    apt update && apt install -y curl gnupg gnupg2 lsb-release ca-certificates  \
+    net-tools ccache iputils-ping g++ gawk iproute2 netcat-openbsd iproute2 iputils-ping\
+    vim vim-gtk3 git cmake build-essential \
+    make wget sudo g++ software-properties-common gdb lsof pkg-config tree\
+    && rm -rf /var/lib/apt/lists/*
+
+
+# Add new ROS 2 apt source
+RUN export ROS_APT_SOURCE_VERSION=$(curl -s https://api.github.com/repos/ros-infrastructure/ros-apt-source/releases/latest | grep -F "tag_name" | awk -F\" '{print $4}') && \
+    curl -L -o /tmp/ros2-apt-source.deb "https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ROS_APT_SOURCE_VERSION}/ros2-apt-source_${ROS_APT_SOURCE_VERSION}.$(lsb_release -cs)_all.deb" && \
+    apt install -y /tmp/ros2-apt-source.deb && \
+    rm -f /tmp/ros2-apt-source.deb
+
+# Install common tools and colcon extensions
+RUN apt update && apt install -y \
+    python3 python3-pip python3-dev \
+    python3-setuptools python3-numpy python3-psutil python3-future python3-colcon-common-extensions \
+    && rm -rf /var/lib/apt/lists/*
+
+
+# Install system dependencies for ardupilot, mavproxy and ros2
+RUN apt-get update && apt-get install --no-install-recommends -y \
+    python3 python3-pip python3-dev \
+    python3-setuptools python3-numpy python3-psutil python3-future \
+    libasio-dev libtinyxml2-dev  \
+    lsb-release openjdk-11-jdk gradle \
+    netcat-openbsd iproute2 iputils-ping \
+    socat screen minicom bc \
+    && rm -rf /var/lib/apt/lists/*
+
+
+# Install mavproxy and pymavlink
+RUN pip3 install --no-cache-dir -U \
+    "numpy<2.0" \
+    future lxml pexpect empy==3.3.4 pymavlink pyserial pyudev \
+    matplotlib geocoder geopy pyproj dronekit mavproxy
+
+
+# Install ROS2 pkgs
+RUN apt update && apt install -y \
+    ros-humble-rviz2 ros-humble-rviz-default-plugins ros-humble-ros2doctor \
+    && rm -rf /var/lib/apt/lists/*
+
+# install Cyclone DDS
+# RUN apt update && apt install -y ros-humble-rmw-cyclonedds-cpp \
+#     && rm -rf /var/lib/apt/lists/*
+
+
+# Create non-root user with home directory
+RUN useradd -m -s /bin/bash ardupilotonboard && \
+    usermod -aG sudo ardupilotonboard
+
+# Configure passwordless sudo for sudo group
+RUN echo '%sudo ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers
+
+# Set correct permissions for home directory
+RUN mkdir -p /home/ardupilotonboard/ros2_ws/src && \
+    chown -R ardupilotonboard:ardupilotonboard /home/ardupilotonboard/ros2_ws && \
+    chmod -R 755 /home/ardupilotonboard/ros2_ws
+
+# Switch to non-root user
+
+# Set working directory inside the user's home
+WORKDIR /home/ardupilotonboard/ros2_ws
+
+# Build 
+RUN git clone  --depth 1 --branch humble https://github.com/micro-ROS/micro-ROS-Agent.git ./src/micro-ROS-Agent 
+
+# Install ROS 2 dependencies
+RUN bash -c "apt update && rosdep update && source /opt/ros/humble/setup.bash && \
+    rosdep install --from-paths src --ignore-src -r -y --dependency-types build && \
+    apt -y --no-install-recommends install ros-humble-fastcdr"
+
+# Create log directory
+RUN mkdir -p /home/ardupilotonboard/.ros/log
+
+USER ardupilotonboard
+
+# Build ros_ws (creates build/install/log with correct ownership)
+RUN bash -c "source /opt/ros/humble/setup.bash && colcon build --parallel-workers 4"
+
+# Setup bashrc
+RUN echo 'source /opt/ros/humble/setup.bash' >> /home/ardupilotonboard/.bashrc && \
+    echo 'source ~/ros2_ws/install/setup.bash' >> /home/ardupilotonboard/.bashrc
+
+
+
+
+CMD ["bash"]
