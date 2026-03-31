@@ -1,6 +1,6 @@
 
 # Set image name and tag
-IMAGE_NAME="px4_oboard"
+IMAGE_NAME="px4_onboard"
 TAG="latest"
 
 # Print information
